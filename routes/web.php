@@ -1,11 +1,30 @@
 <?php
 
+use App\Http\Controllers\ExpenseController;
+use App\Http\Controllers\ExpenseCsvController;
+use App\Http\Controllers\ExpenseReceiptController;
 use Illuminate\Support\Facades\Route;
 
-Route::inertia('/', 'Welcome')->name('home');
+Route::redirect('/', '/gastos')->name('home');
 
-Route::middleware(['auth', 'verified'])->group(function () {
-    Route::inertia('dashboard', 'Dashboard')->name('dashboard');
+Route::middleware(['auth'])->group(function () {
+    Route::get('gastos', [ExpenseController::class, 'index'])->name('expenses.index');
+    Route::get('gastos/nuevo', [ExpenseController::class, 'create'])->name('expenses.create');
+    Route::post('gastos', [ExpenseController::class, 'store'])->name('expenses.store');
+
+    Route::get('gastos/csv', [ExpenseCsvController::class, 'export'])->name('expenses.csv.export');
+    Route::post('gastos/csv', [ExpenseCsvController::class, 'import'])
+        ->middleware('throttle:10,1')
+        ->name('expenses.csv.import');
+
+    Route::get('gastos/{expense}/editar', [ExpenseController::class, 'edit'])->name('expenses.edit');
+    Route::put('gastos/{expense}', [ExpenseController::class, 'update'])->name('expenses.update');
+    Route::delete('gastos/{expense}', [ExpenseController::class, 'destroy'])->name('expenses.destroy');
+
+    Route::get('gastos/{expense}/facturas/{receipt}', [ExpenseReceiptController::class, 'show'])
+        ->name('expenses.receipts.show');
+    Route::delete('gastos/{expense}/facturas/{receipt}', [ExpenseReceiptController::class, 'destroy'])
+        ->name('expenses.receipts.destroy');
 });
 
 require __DIR__.'/settings.php';

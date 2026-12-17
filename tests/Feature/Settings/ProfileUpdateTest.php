@@ -50,7 +50,7 @@ test('email is stored in lowercase so the user can still log in', function () {
 
     $this->post(route('login.store'), [
         'email' => 'Test@Example.com',
-        'password' => 'password',
+        'password' => '1234',
     ]);
 
     $this->assertAuthenticatedAs($user);
@@ -97,7 +97,7 @@ test('user can delete their account', function () {
     $response = $this
         ->actingAs($user)
         ->delete(route('profile.destroy'), [
-            'password' => 'password',
+            'password' => '1234',
         ]);
 
     $response
@@ -115,7 +115,7 @@ test('correct password must be provided to delete account', function () {
         ->actingAs($user)
         ->from(route('profile.edit'))
         ->delete(route('profile.destroy'), [
-            'password' => 'wrong-password',
+            'password' => '9999',
         ]);
 
     $response
