@@ -6,6 +6,7 @@ import {
     CirclePlus,
     Copy,
     FileImage,
+    FileSearch,
     ImagePlus,
     ReceiptText,
     Repeat2,
@@ -16,6 +17,7 @@ import {
 import { computed, onBeforeUnmount, ref } from 'vue';
 import { toast } from 'vue-sonner';
 import InputError from '@/components/InputError.vue';
+import SriDialog from '@/components/sri/SriDialog.vue';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { formatMoney, monthLong } from '@/lib/money';
@@ -25,7 +27,7 @@ import {
     importMethod as importCsv,
 } from '@/routes/expenses/csv';
 import { destroy as destroyReceipt } from '@/routes/expenses/receipts';
-import type { EditableExpense, Option } from '@/types';
+import type { EditableExpense, Option, SriInvoice, Taxpayer } from '@/types';
 
 const props = defineProps<{
     month: string;
@@ -35,6 +37,7 @@ const props = defineProps<{
     maxReceipts: number;
     expense: EditableExpense | null;
     defaultDate: string;
+    sri: { ruc: string | null; taxpayer: Taxpayer | null };
 }>();
 
 const isEditing = computed(() => props.expense !== null);
@@ -139,6 +142,28 @@ function submit(): void {
             savedTimer = setTimeout(() => (saved.value = false), 4000);
         },
     });
+}
+
+/* ---------- SRI ---------- */
+
+const sriOpen = ref(false);
+
+function useSriInvoice(suggested: SriInvoice['suggested']): void {
+    form.amount = suggested.amount;
+    form.description = suggested.description;
+
+    if (suggested.spent_on) {
+        form.spent_on = suggested.spent_on;
+    }
+
+    if (suggested.payment_method) {
+        form.payment_method = suggested.payment_method;
+    }
+
+    toast.success(
+        'Datos de la factura cargados. Revisa la categoría y guarda.',
+    );
+    document.getElementById('amount')?.scrollIntoView({ block: 'center' });
 }
 
 /* ---------- CSV ---------- */
@@ -482,7 +507,7 @@ const fieldClass =
 
     <!-- CSV -->
     <section v-if="!isEditing" class="space-y-2">
-        <div class="grid grid-cols-2 gap-3">
+        <div class="grid grid-cols-3 gap-2">
             <input
                 ref="csvInput"
                 type="file"
@@ -493,7 +518,7 @@ const fieldClass =
             <Button
                 type="button"
                 variant="outline"
-                class="h-11 rounded-xl bg-card"
+                class="h-11 rounded-xl bg-card px-2 text-xs sm:text-sm"
                 :disabled="importing"
                 @click="csvInput?.click()"
             >
@@ -504,11 +529,20 @@ const fieldClass =
             <Button
                 type="button"
                 variant="outline"
-                class="h-11 rounded-xl bg-card"
+                class="h-11 rounded-xl bg-card px-2 text-xs sm:text-sm"
                 :disabled="copying"
                 @click="copyCsv"
             >
                 <Copy class="size-4" /> Copiar CSV
+            </Button>
+            <Button
+                type="button"
+                variant="outline"
+                class="h-11 rounded-xl bg-card px-2 text-xs sm:text-sm"
+                data-test="open-sri"
+                @click="sriOpen = true"
+            >
+                <FileSearch class="size-4" /> Consultar SRI
             </Button>
         </div>
         <InputError :message="csvError ?? undefined" />
@@ -519,4 +553,12 @@ const fieldClass =
             CSV» copia los gastos de {{ monthLong(month) }}.
         </p>
     </section>
+
+    <SriDialog
+        v-if="!isEditing"
+        v-model:open="sriOpen"
+        :ruc="sri.ruc"
+        :taxpayer="sri.taxpayer"
+        @use="useSriInvoice"
+    />
 </template>

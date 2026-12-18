@@ -194,6 +194,10 @@ class ExpenseController extends Controller
             'categories' => ExpenseCategory::options(),
             'paymentMethods' => PaymentMethod::options(),
             'maxReceipts' => ExpenseRequest::MAX_RECEIPTS,
+            'sri' => [
+                'ruc' => $user->ruc,
+                'taxpayer' => $user->ruc_data,
+            ],
         ];
     }
 
