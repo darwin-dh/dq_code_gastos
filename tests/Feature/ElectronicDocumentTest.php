@@ -4,6 +4,7 @@ use App\Models\Company;
 use App\Models\ElectronicDocument;
 use App\Models\Expense;
 use App\Models\User;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Inertia\Testing\AssertableInertia as Assert;
 
@@ -169,4 +170,26 @@ test('companies table keeps every consulted ruc', function () {
         ->assertOk();
 
     expect(Company::where('ruc', '1792161037001')->value('name'))->toBe('PUNTONET S.A.');
+});
+
+test('an invoice cached by a previous version is read again with the current parser', function () {
+    // Shape cached before the invoice tables existed: parsed data, no xml, no main_address.
+    Cache::put('sri:doc:'.$this->key, ['access_key' => ['value' => $this->key], 'issuer' => ['ruc' => '1792161037001', 'name' => 'PUNTONET S.A.']], now()->addDay());
+    Cache::put('sri:authorization:'.$this->key, ['status' => 'AUTORIZADO'], now()->addDay());
+
+    $this->actingAs($this->user)
+        ->postJson(route('sri.document'), ['clave_acceso' => $this->key])
+        ->assertOk()
+        ->assertJsonPath('document.issuer.main_address', 'AV. AMAZONAS Y NNUU');
+
+    expect(ElectronicDocument::sole()->xml)->toContain('<factura');
+});
+
+test('the authorization is cached so a second consult does not call the sri', function () {
+    $this->actingAs($this->user);
+
+    consult($this->key);
+    consult($this->key);
+
+    Http::assertSentCount(1);
 });

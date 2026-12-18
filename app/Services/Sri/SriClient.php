@@ -78,9 +78,37 @@ class SriClient
      */
     public function document(AccessKey $key): array
     {
-        $cacheKey = "sri:doc:{$key->value}";
+        $authorization = $this->authorization($key);
+        $document = self::parseXml($authorization['xml'], 'El SRI devolvió un comprobante que no se pudo leer.');
 
-        if (is_array($cached = Cache::get($cacheKey))) {
+        if ($document->getName() !== 'factura') {
+            throw new SriException('Por ahora solo se pueden consultar facturas. Esta clave corresponde a: '.$key->toArray()['document_type'].'.');
+        }
+
+        // Parsed on every call (never cached) so a change in the parser applies
+        // to invoices consulted before it.
+        return [
+            'access_key' => $key->toArray(),
+            'status' => $authorization['status'],
+            'authorization_number' => $authorization['authorization_number'],
+            'authorized_at' => $authorization['authorized_at'],
+            ...InvoiceParser::parse($document),
+            // The authorized XML itself: stored in the database as the source of truth.
+            'xml' => $authorization['xml'],
+        ];
+    }
+
+    /**
+     * Raw authorization from the SRI. Only this is cached: an authorized document never changes.
+     *
+     * @return array{status: string, authorization_number: string, authorized_at: string, xml: string}
+     */
+    private function authorization(AccessKey $key): array
+    {
+        $cacheKey = "sri:authorization:{$key->value}";
+        $cached = Cache::get($cacheKey);
+
+        if (is_array($cached) && isset($cached['xml'], $cached['status'], $cached['authorization_number'], $cached['authorized_at'])) {
             return $cached;
         }
 
@@ -99,19 +127,10 @@ class SriClient
             throw new SriException('El comprobante no está autorizado ('.($status ?: 'sin estado').')'.($message ? ": {$message}" : '.'));
         }
 
-        $document = self::parseXml(trim((string) $authorization->comprobante), 'El SRI devolvió un comprobante que no se pudo leer.');
-
-        if ($document->getName() !== 'factura') {
-            throw new SriException('Por ahora solo se pueden consultar facturas. Esta clave corresponde a: '.$key->toArray()['document_type'].'.');
-        }
-
         $result = [
-            'access_key' => $key->toArray(),
             'status' => $status,
             'authorization_number' => trim((string) $authorization->numeroAutorizacion),
             'authorized_at' => trim((string) $authorization->fechaAutorizacion),
-            ...InvoiceParser::parse($document),
-            // The authorized XML itself: stored in the database as the source of truth.
             'xml' => trim((string) $authorization->comprobante),
         ];
 
