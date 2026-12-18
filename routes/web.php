@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\ExpenseController;
 use App\Http\Controllers\ExpenseCsvController;
+use App\Http\Controllers\ExpenseDocumentController;
 use App\Http\Controllers\ExpenseReceiptController;
 use App\Http\Controllers\SriController;
 use Illuminate\Support\Facades\Route;
@@ -25,6 +26,9 @@ Route::middleware(['auth'])->group(function () {
         Route::post('sri/comprobante', [SriController::class, 'document'])->name('sri.document');
     });
 
+    Route::get('gastos/{expense}', [ExpenseController::class, 'show'])->whereNumber('expense')->name('expenses.show');
+    Route::get('gastos/{expense}/ride', [ExpenseDocumentController::class, 'ride'])->name('expenses.ride');
+    Route::get('gastos/{expense}/xml', [ExpenseDocumentController::class, 'xml'])->name('expenses.xml');
     Route::get('gastos/{expense}/editar', [ExpenseController::class, 'edit'])->name('expenses.edit');
     Route::put('gastos/{expense}', [ExpenseController::class, 'update'])->name('expenses.update');
     Route::delete('gastos/{expense}', [ExpenseController::class, 'destroy'])->name('expenses.destroy');

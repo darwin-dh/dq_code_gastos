@@ -2,6 +2,7 @@
 import { Head, Link, router } from '@inertiajs/vue3';
 import {
     CalendarCheck,
+    FileCheck2,
     Paperclip,
     Pencil,
     Plus,
@@ -30,7 +31,7 @@ import {
     monthName,
     shiftMonth,
 } from '@/lib/money';
-import { create, destroy, edit, index } from '@/routes/expenses';
+import { create, destroy, edit, index, show } from '@/routes/expenses';
 import type { CategoryTotal, Expense } from '@/types';
 
 const props = defineProps<{
@@ -322,9 +323,22 @@ function confirmDelete(): void {
                 class="flex items-center gap-2 py-3"
                 data-test="expense-row"
             >
-                <div class="min-w-0 flex-1">
-                    <p class="truncate text-sm font-semibold">
-                        {{ expense.description || expense.category_label }}
+                <Link
+                    :href="show(expense.id)"
+                    class="-my-1 min-w-0 flex-1 rounded-md py-1 hover:bg-muted/60"
+                    :aria-label="`Ver detalle de ${expense.description || expense.category_label}`"
+                >
+                    <p
+                        class="flex items-center gap-1 truncate text-sm font-semibold"
+                    >
+                        <span class="truncate">{{
+                            expense.description || expense.category_label
+                        }}</span>
+                        <FileCheck2
+                            v-if="expense.has_invoice"
+                            class="size-3.5 shrink-0 text-emerald-700 dark:text-emerald-400"
+                            aria-label="Con factura del SRI"
+                        />
                     </p>
                     <p
                         class="flex items-center gap-1 truncate text-xs text-muted-foreground"
@@ -335,14 +349,14 @@ function confirmDelete(): void {
                         <span
                             v-if="expense.receipts_count > 0"
                             class="inline-flex items-center gap-0.5"
-                            :title="`${expense.receipts_count} factura(s)`"
+                            :title="`${expense.receipts_count} captura(s)`"
                         >
                             · <Paperclip class="size-3" />{{
                                 expense.receipts_count
                             }}
                         </span>
                     </p>
-                </div>
+                </Link>
                 <span class="text-sm font-semibold tabular-nums">
                     {{ formatMoney(expense.amount) }}
                 </span>

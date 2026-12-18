@@ -30,6 +30,9 @@ export type AccessKeyInfo = {
 };
 
 export type SriInvoice = {
+    id: number;
+    issued_by_user: boolean;
+    linked_expense: { id: number; spent_on: string; amount: number } | null;
     access_key: AccessKeyInfo;
     status: string;
     authorization_number: string;

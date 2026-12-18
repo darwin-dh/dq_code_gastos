@@ -1,87 +1,10 @@
 <?php
 
+use App\Models\Company;
 use App\Models\User;
-use App\Services\Sri\AccessKey;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
-
-function sriAccessKey(): string
-{
-    $first48 = '09122026'.'01'.'1792161037001'.'2'.'001001'.'000123456'.'12345678'.'1';
-
-    return $first48.AccessKey::checkDigit($first48);
-}
-
-function sriTaxpayerJson(string $ruc = '1712345678001', string $name = 'QUISHPE PALOMO DARWIN DANILO'): array
-{
-    return [[
-        'numeroRuc' => $ruc,
-        'razonSocial' => $name,
-        'estadoContribuyenteRuc' => 'ACTIVO',
-        'actividadEconomicaPrincipal' => 'ACTIVIDADES DE PROGRAMACIÓN INFORMÁTICA.',
-        'tipoContribuyente' => 'PERSONA NATURAL',
-        'regimen' => 'RIMPE',
-        'categoria' => 'EMPRENDEDOR',
-        'obligadoLlevarContabilidad' => 'NO',
-        'agenteRetencion' => 'NO',
-        'contribuyenteEspecial' => 'NO',
-        'informacionFechasContribuyente' => ['fechaInicioActividades' => '2020-01-15 00:00:00.0'],
-    ]];
-}
-
-function sriAuthorizationXml(string $key, string $buyerId = '1712345678', string $status = 'AUTORIZADO'): string
-{
-    $invoice = <<<XML
-<?xml version="1.0" encoding="UTF-8"?>
-<factura id="comprobante" version="1.1.0">
-  <infoTributaria>
-    <ambiente>2</ambiente><tipoEmision>1</tipoEmision>
-    <razonSocial>PUNTONET S.A.</razonSocial><nombreComercial>PUNTONET</nombreComercial>
-    <ruc>1792161037001</ruc><claveAcceso>{$key}</claveAcceso><codDoc>01</codDoc>
-    <estab>001</estab><ptoEmi>001</ptoEmi><secuencial>000123456</secuencial>
-    <dirMatriz>AV. AMAZONAS Y NNUU</dirMatriz>
-  </infoTributaria>
-  <infoFactura>
-    <fechaEmision>09/12/2026</fechaEmision>
-    <tipoIdentificacionComprador>05</tipoIdentificacionComprador>
-    <razonSocialComprador>QUISHPE PALOMO DARWIN DANILO</razonSocialComprador>
-    <identificacionComprador>{$buyerId}</identificacionComprador>
-    <totalSinImpuestos>23.99</totalSinImpuestos><totalDescuento>0.00</totalDescuento>
-    <totalConImpuestos>
-      <totalImpuesto><codigo>2</codigo><codigoPorcentaje>4</codigoPorcentaje><baseImponible>23.99</baseImponible><valor>3.60</valor></totalImpuesto>
-    </totalConImpuestos>
-    <propina>0.00</propina><importeTotal>27.59</importeTotal><moneda>DOLAR</moneda>
-    <pagos><pago><formaPago>20</formaPago><total>27.59</total></pago></pagos>
-  </infoFactura>
-  <detalles>
-    <detalle>
-      <codigoPrincipal>PLAN300</codigoPrincipal><descripcion>PLAN INTERNET HOGAR 300 MBPS</descripcion>
-      <cantidad>1.000000</cantidad><precioUnitario>23.990000</precioUnitario><descuento>0.00</descuento>
-      <precioTotalSinImpuesto>23.99</precioTotalSinImpuesto>
-    </detalle>
-  </detalles>
-</factura>
-XML;
-
-    return <<<XML
-<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body>
-<ns2:autorizacionComprobanteResponse xmlns:ns2="http://ec.gob.sri.ws.autorizacion">
-<RespuestaAutorizacionComprobante>
-  <claveAccesoConsultada>{$key}</claveAccesoConsultada>
-  <numeroComprobantes>1</numeroComprobantes>
-  <autorizaciones><autorizacion>
-    <estado>{$status}</estado>
-    <numeroAutorizacion>{$key}</numeroAutorizacion>
-    <fechaAutorizacion>2026-12-09T10:15:00-05:00</fechaAutorizacion>
-    <ambiente>PRODUCCIÓN</ambiente>
-    <comprobante><![CDATA[{$invoice}]]></comprobante>
-    <mensajes/>
-  </autorizacion></autorizaciones>
-</RespuestaAutorizacionComprobante>
-</ns2:autorizacionComprobanteResponse></soap:Body></soap:Envelope>
-XML;
-}
 
 beforeEach(function () {
     $this->user = User::factory()->create();
@@ -107,14 +30,17 @@ test('a ruc can be looked up and saved once', function () {
 
     $this->putJson(route('sri.ruc.save'), ['ruc' => '1712345678001'])->assertOk();
 
-    expect($this->user->refresh()->ruc)->toBe('1712345678001')
-        ->and($this->user->ruc_data['name'])->toBe('QUISHPE PALOMO DARWIN DANILO');
+    expect($this->user->refresh()->company->ruc)->toBe('1712345678001')
+        ->and($this->user->company->name)->toBe('QUISHPE PALOMO DARWIN DANILO')
+        ->and($this->user->company->regime)->toBe('RIMPE')
+        ->and($this->user->company->establishments[0]['name'])->toBe('DQ CODE');
 
     $this->get(route('expenses.create'))
         ->assertInertia(fn ($page) => $page->where('sri.ruc', '1712345678001'));
 
     $this->deleteJson(route('sri.ruc.forget'))->assertOk();
-    expect($this->user->refresh()->ruc)->toBeNull();
+    expect($this->user->refresh()->company_id)->toBeNull()
+        ->and(Company::where('ruc', '1712345678001')->exists())->toBeTrue();
 });
 
 test('an unknown or malformed ruc is rejected', function () {
@@ -130,12 +56,13 @@ test('an unknown or malformed ruc is rejected', function () {
         ->assertJsonPath('message', 'El SRI no tiene registrado ese RUC.');
 
     $this->putJson(route('sri.ruc.save'), ['ruc' => '1712345678001'])->assertUnprocessable();
-    expect($this->user->refresh()->ruc)->toBeNull();
+    expect($this->user->refresh()->company_id)->toBeNull()
+        ->and(Company::count())->toBe(0);
 });
 
 test('an invoice is read by its access key', function () {
     $key = sriAccessKey();
-    $this->user->update(['ruc' => '1712345678001']);
+    giveCompany($this->user);
     Http::fake(['*AutorizacionComprobantesOffline*' => Http::response(sriAuthorizationXml($key))]);
 
     $this->actingAs($this->user)
@@ -162,7 +89,7 @@ test('an invoice is read by its access key', function () {
 
 test('an invoice issued to someone else is flagged', function () {
     $key = sriAccessKey();
-    $this->user->update(['ruc' => '1712345678001']);
+    giveCompany($this->user);
     Http::fake(['*' => Http::response(sriAuthorizationXml($key, buyerId: '0999999999'))]);
 
     $this->actingAs($this->user)
@@ -179,7 +106,7 @@ test('invalid, missing or unauthorized access keys give a clear error', function
         ->assertUnprocessable()
         ->assertJsonPath('message', 'Primero registra tu RUC.');
 
-    $this->user->update(['ruc' => '1712345678001']);
+    giveCompany($this->user);
 
     $this->postJson(route('sri.document'), ['clave_acceso' => substr($key, 0, 48).'0'.substr($key, 49)])
         ->assertJsonValidationErrors('clave_acceso');
@@ -199,7 +126,7 @@ test('invalid, missing or unauthorized access keys give a clear error', function
 });
 
 test('the sri is unreachable', function () {
-    $this->user->update(['ruc' => '1712345678001']);
+    giveCompany($this->user);
     Http::fake(fn () => throw new ConnectionException('timeout'));
 
     $this->actingAs($this->user)

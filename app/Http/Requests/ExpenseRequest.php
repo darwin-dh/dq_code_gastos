@@ -39,6 +39,12 @@ class ExpenseRequest extends FormRequest
             'description' => ['nullable', 'string', 'max:255'],
             'receipts' => ['nullable', 'array', 'max:'.self::MAX_RECEIPTS],
             'receipts.*' => ['file', 'mimes:jpg,jpeg,png,webp,heic,heif,gif', 'max:10240'],
+            // An invoice consulted in the SRI dialog, linked to this expense.
+            'electronic_document_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('electronic_documents', 'id')->where('user_id', $this->user()?->id),
+            ],
         ];
     }
 
@@ -65,6 +71,7 @@ class ExpenseRequest extends FormRequest
             'receipts.*.mimes' => 'Solo se aceptan imágenes (JPG, PNG, WEBP, HEIC).',
             'receipts.*.max' => 'Cada imagen puede pesar hasta 10 MB.',
             'receipts.*.file' => 'No se pudo subir la imagen.',
+            'electronic_document_id.exists' => 'La factura del SRI ya no está disponible. Consúltala de nuevo.',
         ];
     }
 

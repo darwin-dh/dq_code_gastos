@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Actions\Sri\StoreElectronicDocument;
+use App\Models\Company;
 use App\Models\User;
 use App\Services\Sri\AccessKey;
 use App\Services\Sri\Ruc;
@@ -26,10 +28,15 @@ class SriController extends Controller
         $ruc = $this->validRuc($request);
 
         try {
-            return response()->json(['taxpayer' => $this->sri->taxpayer($ruc)]);
+            $taxpayer = $this->sri->taxpayer($ruc);
         } catch (SriException $e) {
             return $this->failure($e);
         }
+
+        // Every RUC consulted is kept in the companies table.
+        Company::fromTaxpayer($taxpayer);
+
+        return response()->json(['taxpayer' => $taxpayer]);
     }
 
     /**
@@ -45,14 +52,18 @@ class SriController extends Controller
             return $this->failure($e);
         }
 
-        $this->user($request)->update(['ruc' => $ruc, 'ruc_data' => $taxpayer]);
+        $user = $this->user($request);
+        $user->company()->associate(Company::fromTaxpayer($taxpayer));
+        $user->save();
 
         return response()->json(['ruc' => $ruc, 'taxpayer' => $taxpayer]);
     }
 
     public function forgetRuc(Request $request): JsonResponse
     {
-        $this->user($request)->update(['ruc' => null, 'ruc_data' => null]);
+        $user = $this->user($request);
+        $user->company()->dissociate();
+        $user->save();
 
         return response()->json(['ruc' => null]);
     }
@@ -60,11 +71,12 @@ class SriController extends Controller
     /**
      * Authorization and detail of an invoice by its 49-digit access key.
      */
-    public function document(Request $request): JsonResponse
+    public function document(Request $request, StoreElectronicDocument $store): JsonResponse
     {
         $user = $this->user($request);
+        $company = $user->company;
 
-        if ($user->ruc === null) {
+        if ($company === null) {
             return response()->json(['message' => 'Primero registra tu RUC.'], 422);
         }
 
@@ -87,7 +99,18 @@ class SriController extends Controller
             return $this->failure($e, ['access_key' => $key->toArray()]);
         }
 
-        $document['buyer']['matches_user'] = Ruc::matchesIdentification($user->ruc, $document['buyer']['identification'] ?? null);
+        $stored = $store->handle($user, $document);
+        $linked = $stored->expense;
+
+        unset($document['xml']);
+        $document['id'] = $stored->id;
+        $document['buyer']['matches_user'] = Ruc::matchesIdentification($company->ruc, $document['buyer']['identification'] ?? null);
+        $document['issued_by_user'] = $document['issuer']['ruc'] === $company->ruc;
+        $document['linked_expense'] = $linked === null ? null : [
+            'id' => $linked->id,
+            'spent_on' => $linked->spent_on->toDateString(),
+            'amount' => $linked->amount_cents,
+        ];
 
         return response()->json(['document' => $document]);
     }

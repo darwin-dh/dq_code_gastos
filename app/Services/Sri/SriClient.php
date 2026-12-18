@@ -17,37 +17,6 @@ use Throwable;
  */
 class SriClient
 {
-    private const TAX_LABELS = [
-        '0' => 'IVA 0%',
-        '2' => 'IVA 12%',
-        '3' => 'IVA 14%',
-        '4' => 'IVA 15%',
-        '5' => 'IVA 5%',
-        '6' => 'No objeto de IVA',
-        '7' => 'Exento de IVA',
-        '8' => 'IVA diferenciado',
-        '10' => 'IVA 13%',
-    ];
-
-    private const PAYMENT_LABELS = [
-        '01' => 'Sin utilización del sistema financiero',
-        '15' => 'Compensación de deudas',
-        '16' => 'Tarjeta de débito',
-        '17' => 'Dinero electrónico',
-        '18' => 'Tarjeta prepago',
-        '19' => 'Tarjeta de crédito',
-        '20' => 'Otros con utilización del sistema financiero',
-        '21' => 'Endoso de títulos',
-    ];
-
-    /** SRI payment code → this app's payment method. */
-    private const PAYMENT_METHODS = [
-        '01' => 'efectivo',
-        '16' => 'debito',
-        '19' => 'credito',
-        '20' => 'transferencia',
-    ];
-
     /**
      * Taxpayer record for a RUC.
      *
@@ -130,7 +99,7 @@ class SriClient
             throw new SriException('El comprobante no está autorizado ('.($status ?: 'sin estado').')'.($message ? ": {$message}" : '.'));
         }
 
-        $document = $this->parseXml(trim((string) $authorization->comprobante), 'El SRI devolvió un comprobante que no se pudo leer.');
+        $document = self::parseXml(trim((string) $authorization->comprobante), 'El SRI devolvió un comprobante que no se pudo leer.');
 
         if ($document->getName() !== 'factura') {
             throw new SriException('Por ahora solo se pueden consultar facturas. Esta clave corresponde a: '.$key->toArray()['document_type'].'.');
@@ -141,100 +110,14 @@ class SriClient
             'status' => $status,
             'authorization_number' => trim((string) $authorization->numeroAutorizacion),
             'authorized_at' => trim((string) $authorization->fechaAutorizacion),
-            ...$this->parseInvoice($document),
+            ...InvoiceParser::parse($document),
+            // The authorized XML itself: stored in the database as the source of truth.
+            'xml' => trim((string) $authorization->comprobante),
         ];
 
         Cache::put($cacheKey, $result, now()->addDay());
 
         return $result;
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function parseInvoice(SimpleXMLElement $invoice): array
-    {
-        $tax = $invoice->infoTributaria;
-        $info = $invoice->infoFactura;
-
-        $items = [];
-        foreach ($invoice->detalles->detalle ?? [] as $line) {
-            $items[] = [
-                'code' => trim((string) ($line->codigoPrincipal ?? '')),
-                'description' => trim((string) $line->descripcion),
-                'quantity' => $this->number((string) $line->cantidad),
-                'unit_price' => $this->money((string) $line->precioUnitario),
-                'discount' => $this->money((string) $line->descuento),
-                'subtotal' => $this->money((string) $line->precioTotalSinImpuesto),
-            ];
-        }
-
-        $taxes = [];
-        foreach ($info->totalConImpuestos->totalImpuesto ?? [] as $row) {
-            $code = trim((string) $row->codigo);
-            $rate = trim((string) $row->codigoPorcentaje);
-            $taxes[] = [
-                'label' => match ($code) {
-                    '2' => self::TAX_LABELS[$rate] ?? "IVA ({$rate})",
-                    '3' => 'ICE',
-                    '5' => 'IRBPNR',
-                    default => "Impuesto {$code}",
-                },
-                'base' => $this->money((string) $row->baseImponible),
-                'value' => $this->money((string) $row->valor),
-            ];
-        }
-
-        $payments = [];
-        foreach ($info->pagos->pago ?? [] as $payment) {
-            $code = trim((string) $payment->formaPago);
-            $payments[] = [
-                'code' => $code,
-                'label' => self::PAYMENT_LABELS[$code] ?? "Forma de pago {$code}",
-                'amount' => $this->money((string) $payment->total),
-            ];
-        }
-
-        $issuerName = trim((string) $tax->razonSocial);
-        $tradeName = trim((string) ($tax->nombreComercial ?? ''));
-        $total = $this->money((string) $info->importeTotal);
-        $issueDate = $this->date((string) $info->fechaEmision);
-
-        // The biggest payment decides the suggested payment method.
-        usort($payments, fn ($a, $b) => (float) $b['amount'] <=> (float) $a['amount']);
-
-        return [
-            'issuer' => [
-                'ruc' => trim((string) $tax->ruc),
-                'name' => $issuerName,
-                'trade_name' => $tradeName !== '' ? $tradeName : null,
-                'address' => trim((string) ($info->dirEstablecimiento ?? '')) ?: trim((string) $tax->dirMatriz),
-            ],
-            'document' => [
-                'number' => trim((string) $tax->estab).'-'.trim((string) $tax->ptoEmi).'-'.trim((string) $tax->secuencial),
-                'issue_date' => $issueDate,
-            ],
-            'buyer' => [
-                'name' => trim((string) $info->razonSocialComprador),
-                'identification' => trim((string) $info->identificacionComprador),
-            ],
-            'items' => $items,
-            'totals' => [
-                'subtotal' => $this->money((string) $info->totalSinImpuestos),
-                'discount' => $this->money((string) $info->totalDescuento),
-                'taxes' => $taxes,
-                'tip' => $this->money((string) ($info->propina ?? '0')),
-                'total' => $total,
-                'currency' => trim((string) ($info->moneda ?? '')) ?: 'DOLAR',
-            ],
-            'payments' => $payments,
-            'suggested' => [
-                'amount' => $total,
-                'spent_on' => $issueDate,
-                'description' => mb_substr($tradeName !== '' ? $tradeName : $issuerName, 0, 255),
-                'payment_method' => self::PAYMENT_METHODS[$payments[0]['code'] ?? ''] ?? null,
-            ],
-        ];
     }
 
     private function soap(string $accessKey): SimpleXMLElement
@@ -249,7 +132,7 @@ class SriClient
             ->withBody($envelope, 'text/xml; charset=utf-8')
             ->post(config('services.sri.authorization_url')));
 
-        return $this->parseXml($response->body(), 'El SRI devolvió una respuesta que no se pudo leer.');
+        return self::parseXml($response->body(), 'El SRI devolvió una respuesta que no se pudo leer.');
     }
 
     /**
@@ -300,7 +183,7 @@ class SriClient
             ->retry(2, 500, fn (Throwable $e) => $e instanceof ConnectionException, throw: false);
     }
 
-    private function parseXml(string $xml, string $error): SimpleXMLElement
+    public static function parseXml(string $xml, string $error = 'No se pudo leer el XML del comprobante.'): SimpleXMLElement
     {
         if ($xml === '') {
             throw new SriException($error);
@@ -321,24 +204,6 @@ class SriClient
         }
 
         return $parsed;
-    }
-
-    private function money(string $value): string
-    {
-        return number_format((float) str_replace(',', '.', trim($value)), 2, '.', '');
-    }
-
-    private function number(string $value): string
-    {
-        $number = (float) str_replace(',', '.', trim($value));
-
-        return rtrim(rtrim(number_format($number, 6, '.', ''), '0'), '.');
-    }
-
-    /** SRI dates come as dd/mm/yyyy. */
-    private function date(string $value): ?string
-    {
-        return preg_match('#^(\d{2})/(\d{2})/(\d{4})$#', trim($value), $m) ? "{$m[3]}-{$m[2]}-{$m[1]}" : null;
     }
 
     /** "2020-01-15 00:00:00.0" → "15/01/2020"; anything else is shown as received. */

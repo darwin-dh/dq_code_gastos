@@ -25,7 +25,8 @@ import {
     isValidAccessKey,
 } from '@/lib/accessKey';
 import { requestJson } from '@/lib/http';
-import { dayShort } from '@/lib/money';
+import { dayShort, formatMoney } from '@/lib/money';
+import { show as showExpense } from '@/routes/expenses';
 import {
     document as documentRoute,
     taxpayer as taxpayerRoute,
@@ -44,7 +45,7 @@ const props = defineProps<{
 const open = defineModel<boolean>('open', { default: false });
 
 const emit = defineEmits<{
-    use: [suggested: SriInvoice['suggested']];
+    use: [invoice: SriInvoice];
 }>();
 
 const inputClass =
@@ -202,7 +203,7 @@ async function lookupIssuer(): Promise<void> {
 
 function useInvoice(): void {
     if (invoice.value) {
-        emit('use', invoice.value.suggested);
+        emit('use', invoice.value);
         open.value = false;
     }
 }
@@ -539,17 +540,39 @@ function money(value: string): string {
                         </p>
                     </div>
 
-                    <Button
-                        type="button"
-                        class="h-11 w-full rounded-xl"
-                        @click="useInvoice"
+                    <div
+                        v-if="invoice.linked_expense"
+                        class="space-y-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-900/30 dark:text-amber-200"
                     >
-                        Usar en el gasto
-                    </Button>
-                    <p class="text-center text-[11px] text-muted-foreground">
-                        Rellena monto, fecha, descripción y forma de pago. Tú
-                        revisas y guardas.
-                    </p>
+                        <p class="flex items-start gap-1.5">
+                            <TriangleAlert class="mt-0.5 size-3.5 shrink-0" />
+                            Ya registraste esta factura en un gasto del
+                            {{ dayShort(invoice.linked_expense.spent_on) }} por
+                            {{ formatMoney(invoice.linked_expense.amount) }}.
+                        </p>
+                        <a
+                            :href="showExpense(invoice.linked_expense.id).url"
+                            class="font-semibold underline underline-offset-2"
+                        >
+                            Ver ese gasto
+                        </a>
+                    </div>
+                    <template v-else>
+                        <Button
+                            type="button"
+                            class="h-11 w-full rounded-xl"
+                            @click="useInvoice"
+                        >
+                            Usar en el gasto
+                        </Button>
+                        <p
+                            class="text-center text-[11px] text-muted-foreground"
+                        >
+                            Rellena monto, fecha, descripción y forma de pago, y
+                            guarda la factura con el gasto. Tú revisas y
+                            guardas.
+                        </p>
+                    </template>
                 </section>
             </div>
         </DialogScrollContent>
