@@ -14,6 +14,7 @@ export type Expense = {
     payment_method_label: string;
     description: string | null;
     receipts_count: number;
+    has_invoice: boolean;
 };
 
 export type Receipt = {

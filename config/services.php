@@ -35,4 +35,12 @@ return [
         ],
     ],
 
+    // Public SRI (Ecuador) endpoints used by "Consultar SRI".
+    'sri' => [
+        'authorization_url' => env('SRI_AUTHORIZATION_URL', 'https://cel.sri.gob.ec/comprobantes-electronicos-ws/AutorizacionComprobantesOffline'),
+        'taxpayer_url' => env('SRI_TAXPAYER_URL', 'https://srienlinea.sri.gob.ec/sri-catastro-sujeto-servicio-internet/rest/ConsolidadoContribuyente/obtenerPorNumerosRuc'),
+        'establishments_url' => env('SRI_ESTABLISHMENTS_URL', 'https://srienlinea.sri.gob.ec/sri-catastro-sujeto-servicio-internet/rest/Establecimiento/consultarPorNumeroRuc'),
+        'timeout' => (int) env('SRI_TIMEOUT', 15),
+    ],
+
 ];

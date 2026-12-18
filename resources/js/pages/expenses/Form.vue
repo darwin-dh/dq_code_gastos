@@ -6,6 +6,7 @@ import {
     CirclePlus,
     Copy,
     FileImage,
+    FileSearch,
     ImagePlus,
     ReceiptText,
     Repeat2,
@@ -15,7 +16,10 @@ import {
 } from '@lucide/vue';
 import { computed, onBeforeUnmount, ref } from 'vue';
 import { toast } from 'vue-sonner';
+import DatePicker from '@/components/expenses/DatePicker.vue';
+import PaymentMethodPicker from '@/components/expenses/PaymentMethodPicker.vue';
 import InputError from '@/components/InputError.vue';
+import SriDialog from '@/components/sri/SriDialog.vue';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { formatMoney, monthLong } from '@/lib/money';
@@ -25,7 +29,7 @@ import {
     importMethod as importCsv,
 } from '@/routes/expenses/csv';
 import { destroy as destroyReceipt } from '@/routes/expenses/receipts';
-import type { EditableExpense, Option } from '@/types';
+import type { EditableExpense, Option, SriInvoice, Taxpayer } from '@/types';
 
 const props = defineProps<{
     month: string;
@@ -35,6 +39,7 @@ const props = defineProps<{
     maxReceipts: number;
     expense: EditableExpense | null;
     defaultDate: string;
+    sri: { ruc: string | null; taxpayer: Taxpayer | null };
 }>();
 
 const isEditing = computed(() => props.expense !== null);
@@ -46,6 +51,7 @@ const form = useForm({
     category: props.expense?.category ?? 'comida',
     description: props.expense?.description ?? '',
     receipts: [] as File[],
+    electronic_document_id: null as number | null,
 });
 
 const saved = ref(false);
@@ -132,13 +138,54 @@ function submit(): void {
         preserveState: true,
         onSuccess: () => {
             // Keep date, payment and category: handy when entering several at once.
-            form.reset('amount', 'description', 'receipts');
+            form.reset(
+                'amount',
+                'description',
+                'receipts',
+                'electronic_document_id',
+            );
+            linkedInvoice.value = null;
             clearPreviews();
             saved.value = true;
             clearTimeout(savedTimer);
             savedTimer = setTimeout(() => (saved.value = false), 4000);
         },
     });
+}
+
+/* ---------- SRI ---------- */
+
+const sriOpen = ref(false);
+
+const linkedInvoice = ref<{
+    id: number;
+    number: string;
+    issuer: string;
+} | null>(null);
+
+function useSriInvoice(invoice: SriInvoice): void {
+    const suggested = invoice.suggested;
+    form.amount = suggested.amount;
+    form.electronic_document_id = invoice.id;
+    linkedInvoice.value = {
+        id: invoice.id,
+        number: invoice.document.number,
+        issuer: invoice.issuer.trade_name ?? invoice.issuer.name,
+    };
+    form.description = suggested.description;
+
+    if (suggested.spent_on) {
+        form.spent_on = suggested.spent_on;
+    }
+
+    if (suggested.payment_method) {
+        form.payment_method = suggested.payment_method;
+    }
+
+    toast.success(
+        'Datos de la factura cargados. Revisa la categoría y guarda.',
+    );
+    document.getElementById('amount')?.scrollIntoView({ block: 'center' });
 }
 
 /* ---------- CSV ---------- */
@@ -292,41 +339,26 @@ const fieldClass =
                 <InputError :message="form.errors.amount" />
             </div>
 
-            <div class="grid grid-cols-2 gap-3">
-                <div class="space-y-1.5">
-                    <label for="spent_on" class="text-xs font-medium">
-                        Fecha
-                    </label>
-                    <input
-                        id="spent_on"
-                        v-model="form.spent_on"
-                        type="date"
-                        :class="fieldClass"
-                        :aria-invalid="Boolean(form.errors.spent_on)"
-                        required
-                    />
-                    <InputError :message="form.errors.spent_on" />
-                </div>
-                <div class="space-y-1.5">
-                    <label for="payment_method" class="text-xs font-medium">
-                        Pago
-                    </label>
-                    <select
-                        id="payment_method"
-                        v-model="form.payment_method"
-                        :class="fieldClass"
-                        :aria-invalid="Boolean(form.errors.payment_method)"
-                    >
-                        <option
-                            v-for="option in paymentMethods"
-                            :key="option.value"
-                            :value="option.value"
-                        >
-                            {{ option.label }}
-                        </option>
-                    </select>
-                    <InputError :message="form.errors.payment_method" />
-                </div>
+            <div class="space-y-1.5">
+                <span id="spent_on-label" class="text-xs font-medium">
+                    Fecha
+                </span>
+                <DatePicker
+                    id="spent_on"
+                    v-model="form.spent_on"
+                    :invalid="Boolean(form.errors.spent_on)"
+                />
+                <InputError :message="form.errors.spent_on" />
+            </div>
+
+            <div class="space-y-1.5">
+                <span class="text-xs font-medium">Forma de pago</span>
+                <PaymentMethodPicker
+                    v-model="form.payment_method"
+                    :options="paymentMethods"
+                    :invalid="Boolean(form.errors.payment_method)"
+                />
+                <InputError :message="form.errors.payment_method" />
             </div>
 
             <div class="space-y-1.5">
@@ -365,6 +397,35 @@ const fieldClass =
                 />
                 <InputError :message="form.errors.description" />
             </div>
+
+            <div
+                v-if="linkedInvoice"
+                class="flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900 dark:border-emerald-900 dark:bg-emerald-900/30 dark:text-emerald-200"
+                data-test="linked-invoice"
+            >
+                <FileSearch class="size-4 shrink-0" />
+                <span class="min-w-0 flex-1">
+                    <span class="block font-semibold">
+                        Factura del SRI vinculada
+                    </span>
+                    <span class="block truncate">
+                        {{ linkedInvoice.issuer }} ·
+                        {{ linkedInvoice.number }}
+                    </span>
+                </span>
+                <button
+                    type="button"
+                    class="grid size-7 shrink-0 place-items-center rounded-full hover:bg-emerald-100 dark:hover:bg-emerald-900"
+                    aria-label="Quitar la factura vinculada"
+                    @click="
+                        linkedInvoice = null;
+                        form.electronic_document_id = null;
+                    "
+                >
+                    <X class="size-3.5" />
+                </button>
+            </div>
+            <InputError :message="form.errors.electronic_document_id" />
 
             <!-- Capturas de facturas (se adjuntan a este gasto) -->
             <div
@@ -482,7 +543,7 @@ const fieldClass =
 
     <!-- CSV -->
     <section v-if="!isEditing" class="space-y-2">
-        <div class="grid grid-cols-2 gap-3">
+        <div class="grid grid-cols-3 gap-2">
             <input
                 ref="csvInput"
                 type="file"
@@ -493,7 +554,7 @@ const fieldClass =
             <Button
                 type="button"
                 variant="outline"
-                class="h-11 rounded-xl bg-card"
+                class="h-11 rounded-xl bg-card px-2 text-xs sm:text-sm"
                 :disabled="importing"
                 @click="csvInput?.click()"
             >
@@ -504,11 +565,20 @@ const fieldClass =
             <Button
                 type="button"
                 variant="outline"
-                class="h-11 rounded-xl bg-card"
+                class="h-11 rounded-xl bg-card px-2 text-xs sm:text-sm"
                 :disabled="copying"
                 @click="copyCsv"
             >
                 <Copy class="size-4" /> Copiar CSV
+            </Button>
+            <Button
+                type="button"
+                variant="outline"
+                class="h-11 rounded-xl bg-card px-2 text-xs sm:text-sm"
+                data-test="open-sri"
+                @click="sriOpen = true"
+            >
+                <FileSearch class="size-4" /> Consultar SRI
             </Button>
         </div>
         <InputError :message="csvError ?? undefined" />
@@ -519,4 +589,12 @@ const fieldClass =
             CSV» copia los gastos de {{ monthLong(month) }}.
         </p>
     </section>
+
+    <SriDialog
+        v-if="!isEditing"
+        v-model:open="sriOpen"
+        :ruc="sri.ruc"
+        :taxpayer="sri.taxpayer"
+        @use="useSriInvoice"
+    />
 </template>

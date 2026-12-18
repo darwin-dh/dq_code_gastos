@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Enums\ExpenseCategory;
 use App\Enums\PaymentMethod;
 use App\Http\Requests\ExpenseRequest;
+use App\Models\ElectronicDocument;
 use App\Models\Expense;
 use App\Models\ExpenseReceipt;
 use App\Models\User;
@@ -13,6 +14,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -28,6 +30,7 @@ class ExpenseController extends Controller
 
         $expenses = $user->expenses()
             ->withCount('receipts')
+            ->withExists('electronicDocument')
             ->whereBetween('spent_on', [$month->copy()->startOfMonth(), $month->copy()->endOfMonth()])
             ->orderByDesc('spent_on')
             ->orderByDesc('id')
@@ -80,10 +83,12 @@ class ExpenseController extends Controller
     public function store(ExpenseRequest $request): RedirectResponse
     {
         $user = $this->user($request);
+        $document = $this->documentToLink($request, null);
 
-        $expense = DB::transaction(function () use ($request, $user) {
+        $expense = DB::transaction(function () use ($request, $user, $document) {
             $expense = $user->expenses()->create($request->expenseData());
             $this->storeReceipts($expense, $request->file('receipts', []));
+            $document?->expense()->associate($expense)->save();
 
             return $expense;
         });
@@ -127,9 +132,12 @@ class ExpenseController extends Controller
             ]);
         }
 
-        DB::transaction(function () use ($request, $expense) {
+        $document = $this->documentToLink($request, $expense);
+
+        DB::transaction(function () use ($request, $expense, $document) {
             $expense->update($request->expenseData());
             $this->storeReceipts($expense, $request->file('receipts', []));
+            $document?->expense()->associate($expense)->save();
         });
 
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Gasto actualizado.']);
@@ -152,6 +160,85 @@ class ExpenseController extends Controller
         Inertia::flash('toast', ['type' => 'success', 'message' => 'Gasto eliminado.']);
 
         return to_route('expenses.index', ['mes' => $month]);
+    }
+
+    /**
+     * Detail of an expense, with its SRI invoice when it has one.
+     */
+    public function show(Request $request, Expense $expense): Response
+    {
+        $this->ensureOwner($request, $expense);
+        $expense->load(['receipts', 'electronicDocument.items', 'electronicDocument.partner']);
+        $document = $expense->electronicDocument;
+
+        return Inertia::render('expenses/Show', [
+            'expense' => [
+                ...$this->present($expense),
+                'receipts' => $expense->receipts->map(fn (ExpenseReceipt $receipt) => [
+                    'id' => $receipt->id,
+                    'name' => $receipt->original_name,
+                    'url' => route('expenses.receipts.show', [$expense, $receipt]),
+                ]),
+            ],
+            'document' => $document === null ? null : [
+                'id' => $document->id,
+                'access_key' => $document->access_key,
+                'number' => $document->number,
+                'issue_date' => $document->issue_date?->toDateString(),
+                'authorization_number' => $document->authorization_number,
+                'authorized_at' => $document->authorized_at,
+                'environment' => $document->environment,
+                'issuer' => ['ruc' => $document->issuer_ruc, 'name' => $document->issuer_name],
+                'partner' => $document->partner === null ? null : [
+                    'name' => $document->partner->name,
+                    'trade_name' => $document->partner->trade_name,
+                    'identification' => $document->partner->identification,
+                    'address' => $document->partner->address,
+                    'is_supplier' => $document->partner->is_supplier,
+                    'is_customer' => $document->partner->is_customer,
+                ],
+                'buyer' => ['identification' => $document->buyer_identification, 'name' => $document->buyer_name],
+                'items' => $document->items->map(fn ($item) => [
+                    'code' => $item->code,
+                    'description' => $item->description,
+                    'quantity' => rtrim(rtrim($item->quantity, '0'), '.'),
+                    'unit_price' => $item->unit_price,
+                    'discount' => $item->discount_cents,
+                    'subtotal' => $item->subtotal_cents,
+                ]),
+                'totals' => [
+                    'subtotal' => $document->subtotal_cents,
+                    'discount' => $document->discount_cents,
+                    'tax' => $document->tax_cents,
+                    'tip' => $document->tip_cents,
+                    'total' => $document->total_cents,
+                ],
+                'ride_url' => route('expenses.ride', $expense),
+                'xml_url' => route('expenses.xml', $expense),
+            ],
+        ]);
+    }
+
+    /**
+     * The invoice linked in the request, if it can be linked to this expense.
+     */
+    private function documentToLink(ExpenseRequest $request, ?Expense $expense): ?ElectronicDocument
+    {
+        if (! $request->filled('electronic_document_id')) {
+            return null;
+        }
+
+        $document = $this->user($request)->electronicDocuments()
+            ->whereKey($request->integer('electronic_document_id'))
+            ->firstOrFail();
+
+        if ($document->expense_id !== null && $document->expense_id !== $expense?->id) {
+            throw ValidationException::withMessages([
+                'electronic_document_id' => 'Esa factura ya está registrada en otro gasto.',
+            ]);
+        }
+
+        return $document;
     }
 
     /**
@@ -194,6 +281,10 @@ class ExpenseController extends Controller
             'categories' => ExpenseCategory::options(),
             'paymentMethods' => PaymentMethod::options(),
             'maxReceipts' => ExpenseRequest::MAX_RECEIPTS,
+            'sri' => [
+                'ruc' => $user->company?->ruc,
+                'taxpayer' => $user->company?->toTaxpayer(),
+            ],
         ];
     }
 
@@ -231,6 +322,7 @@ class ExpenseController extends Controller
             'payment_method_label' => $expense->payment_method->label(),
             'description' => $expense->description,
             'receipts_count' => $expense->receipts_count ?? $expense->receipts()->count(),
+            'has_invoice' => (bool) ($expense->electronic_document_exists ?? $expense->electronicDocument()->exists()),
         ];
     }
 

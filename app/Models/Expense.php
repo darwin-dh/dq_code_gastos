@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * @property int $id
@@ -54,5 +55,15 @@ class Expense extends Model
     public function receipts(): HasMany
     {
         return $this->hasMany(ExpenseReceipt::class);
+    }
+
+    /**
+     * The SRI invoice this expense was registered from, if any.
+     *
+     * @return HasOne<ElectronicDocument, $this>
+     */
+    public function electronicDocument(): HasOne
+    {
+        return $this->hasOne(ElectronicDocument::class);
     }
 }
